@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>纸翼 · FIDS Motion</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:white;background:#7464da;font:15px system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#scene{position:fixed;inset:0;cursor:grab;touch-action:none}
+#scene:active{cursor:grabbing}
+header,footer,.row,button{display:flex;align-items:center}
+header{position:absolute;top:5%;left:5%;right:5%;justify-content:space-between;pointer-events:none}
+strong{font:600 16px Arial;letter-spacing:3px}
+small{font:12px monospace;letter-spacing:2px;opacity:.82}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+header svg{width:34px;height:30px;margin-right:13px}
+footer{position:absolute;bottom:5%;width:100%;flex-direction:column;gap:14px;pointer-events:none}
+.row{gap:5px}
+.controls{pointer-events:auto;background:rgba(38,25,109,.56);backdrop-filter:blur(19px);border:1px solid #ffffff47;padding:8px;border-radius:32px;box-shadow:0 10px 40px #36277629}
+button{color:inherit;background:none;border:none;border-radius:24px;padding:0 16px;height:40px;cursor:pointer;font-size:14px;font-weight:500;font-family:inherit;justify-content:center;white-space:nowrap}
+button:hover{background:#ffffff24}
+button[aria-pressed=true],#play{background:white;color:#5347bc}
+#play{width:40px;padding:0;margin-right:5px}
+#speed{font:14px monospace;min-width:66px}
+i{width:1px;background:#ffffff50;height:18px;margin:0 4px}
+#info{font-size:13px;text-shadow:0 1px 4px #342878,0 0 9px #302377;letter-spacing:1px}
+#angle{font:14px monospace;width:46px;text-align:right}
+#hint{opacity:.82}
+#alert{position:absolute;top:40%;width:100%;text-align:center}
+@media(max-width:570px){button{padding:0 6px;font-size:12px}.row{gap:1px}#speed{min-width:44px;font-size:12px}#play{width:34px;height:34px;margin:0}.controls{padding:5px}small{font-size:10px}i{margin:0 2px}}
+</style>
+<div id="scene"><canvas id="sky"></canvas><canvas id="light"></canvas><canvas id="bird"></canvas></div>
+<header><div class="row"><svg viewBox="0 0 1242 894" fill="white" style="fill:white"><path d="M621 0C720 0 660 165 790 245S1242 387 1242 643V866Q1222 926 1187 878C964 450 278 450 55 878Q20 926 0 866V643C0 387 322 325 452 245S522 0 621 0"/></svg><strong>FIDS</strong></div><small>PAPER FLIGHT &nbsp; / &nbsp; 02</small></header>
+<div id="alert"></div>
+<footer>
+<div class="row" id="info"><span id="pose"></span><span id="angle"></span>　<span id="hint">左右拖动调整视角</span></div>
+<div class="row controls">
+<button id="play" aria-label="暂停"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 5V19M16 5V19"/></svg></button>
+<button data-mode="0" aria-pressed="true">环飞</button><button data-mode="1">侧飞</button><button data-mode="2">俯视</button><button data-mode="3">航显</button><button data-mode="4">群飞</button><i></i><button id="speed">1×</button>
+</div></footer>
+<script src="bird.js"></script>
+<script>
+const $=id=>document.getElementById(id)
+const {PI,sin,cos,min,max,exp}=Math
+const TAU=2*PI
+let W,H,D
+const glow=$('light').getContext('2d')
+let bird
+const replaySeed=new URLSearchParams(location.search).get('seed')
+try {bird=new FlightBird($('bird'),replaySeed===null?undefined:Number(replaySeed))} catch(e){$('alert').textContent=e.message;throw e}
+let seed=123
+function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+const noise=Float32Array.from({length:65536},rand)
+function smooth(t){t=min(1,max(0,t));return t*t*(3-2*t)}
+function fog(x,y){
+  let a=0
+  for(let i=0;i<8;i++){
+    const u=Math.floor(x),v=Math.floor(y),p=u+v*256
+    const f=smooth(x-u),g=smooth(y-v)
+    a+=((noise[p&65535]*(1-f)+noise[(p+1)&65535]*f)*(1-g)+(noise[(p+256)&65535]*(1-f)+noise[(p+257)&65535]*f)*g)*(.5**(i*.83))
+    x=x*2.08+17;y=y*2.03
+  }
+  return a
+}
+function sky(){
+  W=innerWidth;H=innerHeight;D=min(devicePixelRatio,1.5,Math.sqrt(2400000/(W*H)))
+  const c=$('sky'),s=c.getContext('2d')
+  for(const el of [c,$('light')]){el.width=W*D;el.height=H*D}
+  s.scale(D,D);glow.scale(D,D)
+  const gradient=s.createLinearGradient(W*.26,0,W*.4,H)
+  ;['#31277f','#5144ba','#796be1','#b2a7f5','#f6d5f3'].forEach((col,i)=>gradient.addColorStop(i/4,col))
+  s.fillStyle=gradient;s.fillRect(0,0,W,H)
+  seed=35
+  for(let i=0;i<360;i++){
+    const x=rand()*W,y=rand()*H*.78,r=rand()**4*1.35+.24
+    s.fillStyle='rgba(255,255,255,'+rand()*.84+')'
+    s.beginPath();s.arc(x,y,r,0,TAU);s.fill()
+    if(i%27===0){s.fillRect(x-4,y-.3,8,.6);s.fillRect(x-.3,y-4,.6,8)}
+  }
+  const layer=document.createElement('canvas'),ctx=layer.getContext('2d')
+  const w=layer.width=min(1600,W),h=layer.height=Math.round(w*H/W)
+  const pixels=ctx.createImageData(w,h),p=pixels.data
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const x=i/w,y=j/h,k=(j*w+i)*4
+    const a=fog(x*4+10,y*7+6)
+    const b=smooth((a*.29+y+.47*(x-.5)**2-1.012)*6)
+    const f=smooth((fog(50+x*5,10+y*9)*.23+y+.085*cos(x*6)-1.086)*8)
+    p[k]=243-75*f;p[k+1]=227-71*f;p[k+2]=255-17*f;p[k+3]=min(245,182*b+148*f+15*a)
+  }
+  ctx.putImageData(pixels,0,0);s.drawImage(layer,0,0,W,H)
+}
+sky();addEventListener('resize',sky)
+let mode=0,t=0,speed=1,playing=true,manual=null,drag=null,bank=0
+const buttons=[...document.querySelectorAll('[data-mode]')]
+function select(m){
+  if(m===4)glow.clearRect(0,0,W,H)
+  mode=m;manual=null
+  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===m))
+}
+buttons.forEach((b,i)=>b.onclick=()=>select(i))
+$('speed').onclick=()=>{speed=speed===1?.5:speed===.5?.25:1;$('speed').textContent=speed+'×'}
+$('play').onclick=()=>{
+  playing=!playing
+  $('play').setAttribute('aria-label',playing?'暂停':'播放')
+  $('play').querySelector('path').setAttribute('d',playing?'M8 5V19M16 5V19':'M7 5L18 12L7 19Z')
+}
+const scene=$('scene')
+scene.onpointerdown=e=>{if(mode===4)return;drag=[e.clientX,bank];scene.setPointerCapture(e.pointerId)}
+scene.onpointermove=e=>{
+  if(!drag)return
+  manual=drag[1]+(e.clientX-drag[0])*TAU/W
+  buttons.forEach(b=>b.setAttribute('aria-pressed',false))
+}
+scene.onpointerup=scene.onpointercancel=()=>drag=null
+function flight(time){
+  const u=time*PI/6, cycle=time%12, {phase,power,burst,lean}=bird.motion(time)
+  // Airspeed peaks slightly after the burst. Slow before the tight bends.
+  const path=u+.112*sin(2*u)+.066*sin(burst-.64)
+  const roll=mode===0&&manual===null?smooth((cycle-3.1)/1.4)*smooth((8.9-cycle)/1.4):0
+  const effort=power*(1-roll)+.14*roll
+  const bob=.012*effort*sin(phase-.83)
+  const scale=min(W,H)
+  if(mode===3)return {x:W*(.5+.395*sin(path)),y:H*(.44-.198*sin(2*path)),path,effort,burst,lean}
+  const surge=.046*sin(u)+.025*sin(burst-.64)
+  return {x:W*.52+scale*surge,y:H*.44-scale*(.044*sin(2*u)-bob),path,effort,burst,lean}
+}
+const dust=Array.from({length:125},()=>[rand(),rand()-.5,rand()])
+const flock=Array.from({length:16},(_,i)=>({offset:i*2.731}))
+function renderFlock(time){
+  for(let i=0;i<flock.length;i++){
+    const p=flock[i],depth=(i*7%16)/15
+    const a=time+p.offset, {burst,lean,phase,power}=bird.motion(a)
+    const w=p.width=min(W,H)*(.048+.074*depth)
+    const cycle=9-3*depth
+    const along=(time/cycle+i*.618+.012*sin(burst-.6))%1
+    p.x=along*(W+2*w)-w
+    p.y=H*(.17+.54*((i*5)%16)/15+.055*sin(a*.86)+.014*lean+.003*power*sin(phase))
+    p.heading=PI/2+Math.atan2(.047*H*cos(a*.86),(W+2*w)/cycle)
+    p.bank=-.36+.65*sin(a*1.12)+.28*lean
+    p.pitch=.18*cos(a*.87)
+  }
+  bird.drawMany(time,flock)
+  $('pose').textContent='群飞'
+  $('angle').textContent='16 只'
+  $('hint').textContent='独立翼拍 · 共享网格'
+}
+function render(time){
+  if(mode===4){renderFlock(time);return}
+  $('hint').textContent='左右拖动调整视角' 
+  const u=time*PI/6,cycle=time%12,mini=mode===3
+  const {x,y,path,effort,burst,lean}=flight(time),w=mini?min(W*.082,H*.096):min(W*.56,H*.43)
+  let heading=PI/2-.23-.18*sin(2*u),power=effort,tilt=.12*sin(2*u+.6)
+  const turn=smooth((cycle-3.1)/5.8)
+  bank=-.52-.43*sin(u)-.155*lean-TAU*turn
+  let label='斜侧飞行'
+  if(cycle>3.1&&cycle<8.9){
+    label='空中翻滚'
+
+  }
+  if(mode===1){bank=-PI/2+.14*cos(2*u);heading=PI/2;tilt=0;label='侧面飞行'}
+  if(mode===2){bank=0;tilt=0;heading=0;label='俯视飞行'}
+  if(mini){
+    const dx=.395*W*cos(path),dy=-.396*H*cos(2*path)
+    heading=Math.atan2(dx,-dy)
+    const rate=(dx*.792*H*sin(2*path)+dy*.395*W*sin(path))/(dx*dx+dy*dy)
+    bank=(.92+.13*lean)*Math.tanh(rate*.62);label='航显尺寸'
+  }
+  if(manual!==null){bank=manual;label='手动视角';power=undefined}
+  $('pose').textContent=label
+  $('angle').textContent=Math.round((-bank*180/PI%360+360)%360)%360+'°'
+  glow.clearRect(0,0,W,H)
+  const radius=w*(mini?1.24:.96)
+  const halo=glow.createRadialGradient(x,y,0,x,y,radius)
+  halo.addColorStop(0,mini?'#7232ffe0':'#bfaaffac');halo.addColorStop(.42,mini?'#692eff69':'#9a82ff59');halo.addColorStop(1,'#754cff00')
+  glow.fillStyle=halo;glow.fillRect(x-radius,y-radius,radius*2,radius*2)
+  function tail(q){
+    if(mini){const p=flight(time-q*.87);return [p.x,p.y]}
+    const l=w*(.12+q*1.65)
+    return [x-l*sin(heading),y+l*cos(heading)+w*.07*sin(5*q+u*4)*q]
+  }
+  for(const [a,b,c] of dust){
+    const q=(a+time*5/12+.087*sin(burst-.64))%1,[px,py]=tail(q)
+    const spread=w*(.024+.33*q)*b
+    glow.fillStyle=mini?'rgba(130,76,250,'+(1-q)*.75*smooth(q*12)+')':'rgba(255,255,255,'+smooth(q*12)*(1-q)*c+')'
+    glow.beginPath();glow.arc(px+spread*cos(heading),py+spread*sin(heading),(.35+c*c*1.9)*(mini?.62:1),0,TAU);glow.fill()
+  }
+  for(let j=0;j<3;j++)for(let i=1;i<=90;i++){
+    const q=i/90
+    function line(v){
+      const [a,b]=tail(v),r=(j-1)*w*(.016+.077*v)*sin(3*v+u*3+j)
+      return [a+r*cos(heading),b+r*sin(heading)]
+    }
+    glow.beginPath();glow.moveTo(...line(q-1/90));glow.lineTo(...line(q))
+    glow.lineWidth=(1-q)*w*(j===1?.046:.007)+.15
+    glow.strokeStyle=(mini?'rgba(126,65,255,':'rgba(255,255,255,')+((1-q)*(j===1?.105:.38))+')'
+    glow.stroke()
+  }
+  bird.draw(time,{x,y,width:w,heading,bank,azimuth:mode===1?.24+.13*sin(u*2):0,pitch:tilt,flap:power})
+}
+let last=performance.now(),previous=[]
+function frame(now){
+  if(playing)t+=min(.1,max(0,now-last)/1000)*speed
+  last=now
+  if(playing||previous[0]!==t||previous[1]!==mode||previous[2]!==manual||previous[3]!==W||previous[4]!==H){
+    render(t)
+    previous=[t,mode,manual,W,H]
+  }
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+</script>
+</html>
